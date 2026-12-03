@@ -23,7 +23,8 @@ import {
   Eye,
   CheckCircle2,
   Sparkles,
-  FileCheck
+  FileCheck,
+  Pencil
 } from 'lucide-react';
 
 // ============================================================================
@@ -256,6 +257,8 @@ export default function App() {
 
   // Fichas recebidas do banco de dados Supabase
   const [fichasSalvas, setFichasSalvas] = useState([]);
+  const [editingFichaId, setEditingFichaId] = useState(null);
+  const [salvandoEdicao, setSalvandoEdicao] = useState(false);
   const [convitesSalvos, setConvitesSalvos] = useState([]);
   const [carregandoConvites, setCarregandoConvites] = useState(false);
 
@@ -556,9 +559,51 @@ export default function App() {
     }));
   };
 
+  // Salva alterações feitas pelo RH em uma ficha já recebida.
+  const handleSalvarEdicaoFicha = async () => {
+    if (!supabase || !rhUser || !editingFichaId) return;
+    if (!candidatoData.nomeCompleto.trim() || !candidatoData.cpf.trim() || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(String(candidatoData.email || '').trim()) || candidatoData.autorizacaoAceita !== true) {
+      showToast('Confira nome, CPF, e-mail e autorização antes de salvar.', 'error');
+      return;
+    }
+    setSalvandoEdicao(true);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (!accessToken) throw new Error('Sua sessão do RH expirou. Entre novamente.');
+      const response = await fetch('/api/editar-ficha', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
+        body: JSON.stringify({ id: editingFichaId, candidato: { ...candidatoData } }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Não foi possível salvar as alterações.');
+      setFichasSalvas((atuais) => atuais.map((f) => f.id === editingFichaId ? { ...f, candidato: { ...candidatoData } } : f));
+      setEditingFichaId(null);
+      setActiveTab('rh');
+      showToast('Ficha atualizada com sucesso! As correções já foram salvas.');
+    } catch (error) {
+      showToast(error.message || 'Erro ao salvar as alterações.', 'error');
+    } finally {
+      setSalvandoEdicao(false);
+    }
+  };
+
+  const handleEditarFichaHistorico = (ficha) => {
+    setRhConfig({ ...rhConfig, ...(ficha.rh || {}) });
+    setCandidatoData({ ...EMPTY_CANDIDATO, ...(ficha.candidato || {}), dependentes: Array.isArray(ficha.candidato?.dependentes) ? ficha.candidato.dependentes : [] });
+    setEditingFichaId(ficha.id);
+    setActiveTab('candidato');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   // Envia a ficha concluída para o banco compartilhado com o RH.
   const handleConcluirCandidato = async (e) => {
     e.preventDefault();
+    if (editingFichaId) {
+      await handleSalvarEdicaoFicha();
+      return;
+    }
     if (!candidatoData.nomeCompleto.trim() || !candidatoData.cpf.trim()) {
       showToast('Preencha pelo menos seu Nome Completo e CPF para gerar a ficha.', 'error');
       return;
@@ -1255,6 +1300,14 @@ export default function App() {
                         </button>
                         <button
                           type="button"
+                          onClick={() => handleEditarFichaHistorico(ficha)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-semibold transition-colors cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          Editar ficha
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleExcluirFichaHistorico(ficha.id)}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 hover:border-rose-300 text-xs font-semibold transition-colors cursor-pointer"
                           title="Excluir ficha permanentemente"
@@ -1281,9 +1334,10 @@ export default function App() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 mb-4 border-b border-white/15">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
-                    Dados da Vaga Pré-Preenchidos (RH)
+                    {editingFichaId ? 'Correção de Ficha — Edição exclusiva do RH' : 'Dados da Vaga Pré-Preenchidos (RH)'}
                   </span>
                   <h2 className="text-lg sm:text-xl font-bold mt-0.5">{empresaAtual.nome}</h2>
+                  {editingFichaId && <p className="text-xs text-amber-200 mt-1">Altere somente os campos necessários. Ao salvar, a ficha recebida será atualizada sem novo preenchimento do funcionário.</p>}
                   <p className="text-xs text-slate-300 font-mono">CNPJ: {empresaAtual.cnpj}</p>
                 </div>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-xs font-medium text-emerald-300 self-start">
@@ -1848,12 +1902,18 @@ export default function App() {
               </label>
 
               <div className="pt-2 flex justify-end">
+                {editingFichaId && (
+                  <button type="button" onClick={() => { setEditingFichaId(null); setActiveTab('rh'); }} className="w-full sm:w-auto px-5 py-3.5 rounded-xl border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-50">
+                    Cancelar edição
+                  </button>
+                )}
                 <button
                   type="submit"
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-lg shadow-emerald-600/20 transition-all cursor-pointer"
+                  disabled={salvandoEdicao}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-sm shadow-lg shadow-emerald-600/20 transition-all cursor-pointer"
                 >
                   <FileCheck className="w-5 h-5" />
-                  Concluir e Gerar Ficha de Registro
+                  {editingFichaId ? (salvandoEdicao ? 'Salvando alterações...' : 'Salvar correções da ficha') : 'Concluir e Gerar Ficha de Registro'}
                 </button>
               </div>
             </div>
