@@ -562,7 +562,7 @@ export default function App() {
   // Salva alterações feitas pelo RH em uma ficha já recebida.
   const handleSalvarEdicaoFicha = async () => {
     if (!supabase || !rhUser || !editingFichaId) return;
-    if (!candidatoData.nomeCompleto.trim() || !candidatoData.cpf.trim() || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(String(candidatoData.email || '').trim()) || candidatoData.autorizacaoAceita !== true) {
+    if (!candidatoData.nomeCompleto.trim() || !candidatoData.cpf.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(candidatoData.email || '').trim()) || candidatoData.autorizacaoAceita !== true) {
       showToast('Confira nome, CPF, e-mail e autorização antes de salvar.', 'error');
       return;
     }
