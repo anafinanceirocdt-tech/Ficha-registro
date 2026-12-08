@@ -1,0 +1,52 @@
+name: Manter Supabase ativo
+
+on:
+  schedule:
+    # Quatro consultas por dia; horários em UTC, fora do início da hora.
+    - cron: '17 3,9,15,21 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  keep-supabase-active:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consultar o banco Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "Configure SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY em Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+          curl --fail-with-body --silent --show-error \
+            --header "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+            --header "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            "$SUPABASE_URL/rest/v1/fichas?select=id&limit=1" \
+            --output /dev/null
+
+          echo "Consulta ao banco concluída."
+
+      - name: Renovar atividade do repositório periodicamente
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git clone "https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}.git" repo
+          cd repo
+
+          LAST_COMMIT=$(git log -1 --format=%ct -- keepalive.txt 2>/dev/null || echo 0)
+          NOW=$(date +%s)
+          AGE=$((NOW - LAST_COMMIT))
+
+          if [ "$LAST_COMMIT" -eq 0 ] || [ "$AGE" -ge 2592000 ]; then
+            date -u +"Última manutenção automática: %Y-%m-%d %H:%M:%S UTC" > keepalive.txt
+            git add keepalive.txt
+            git commit -m "chore: refresh scheduled workflow activity"
+            git push
+          fi
