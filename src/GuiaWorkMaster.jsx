@@ -23,6 +23,12 @@ export const GUIA_ADMISSIONAL_EMPRESAS = {
   },
 };
 
+// Atendimento da Work Master: por ordem de chegada, com distribuição de senhas.
+export const WORKMASTER_ATENDIMENTO = {
+  manha: '7h30 às 11h',
+  tarde: '13h às 17h',
+};
+
 export const RESPONSAVEL_ENCAMINHAMENTO = 'Ana Carolina Sardá';
 
 export const temGuiaAdmissional = (empresaId) => Boolean(GUIA_ADMISSIONAL_EMPRESAS[empresaId]);

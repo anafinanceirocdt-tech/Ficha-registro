@@ -37,6 +37,7 @@ import GuiaWorkMaster, {
   EXAMES_COMPLEMENTARES,
   admissionalPadrao,
   temGuiaAdmissional,
+  WORKMASTER_ATENDIMENTO,
 } from './GuiaWorkMaster.jsx';
 import FichaSayddel from './FichaSayddel.jsx';
 
@@ -2234,7 +2235,7 @@ export default function App() {
                     <p className="font-bold text-emerald-900">Ficha enviada ao RH com sucesso!</p>
                     <p className="text-xs text-emerald-800 mt-0.5">
                       {temGuiaAdmissional(rhConfig.empresaId)
-                        ? 'Sua guia para o exame admissional na Work Master já está liberada. Imprima ou salve em PDF e leve no dia do exame.'
+                        ? `Sua guia para o exame admissional na Work Master já está liberada. O atendimento é por ordem de chegada, com senhas das ${WORKMASTER_ATENDIMENTO.manha} e das ${WORKMASTER_ATENDIMENTO.tarde}.`
                         : 'Você pode salvar ou imprimir este comprovante abaixo.'}
                     </p>
                   </div>
@@ -2321,6 +2322,20 @@ export default function App() {
                   Salvar em PDF / Imprimir Guia
                 </button>
               </div>
+            </div>
+            <div className="no-print rounded-2xl border border-teal-200 bg-teal-50 p-5">
+              <h3 className="font-bold text-teal-900 flex items-center gap-2">
+                <Clock className="w-5 h-5 text-teal-700" />
+                Como funciona o atendimento na Work Master
+              </h3>
+              <ul className="mt-2 space-y-1.5 text-sm text-teal-900">
+                <li>• O atendimento é <strong>por ordem de chegada</strong>, sem agendamento.</li>
+                <li>
+                  • As senhas são entregues das <strong>{WORKMASTER_ATENDIMENTO.manha}</strong> e das{' '}
+                  <strong>{WORKMASTER_ATENDIMENTO.tarde}</strong>.
+                </li>
+                <li>• Leve esta guia (impressa ou no celular) e um documento com foto.</li>
+              </ul>
             </div>
             <GuiaWorkMaster
               empresaId={rhConfig.empresaId}
