@@ -107,7 +107,7 @@ export default function FichaSayddel({ empresa, rh, candidato }) {
 
           <Rotulo col="1">CTPS E Série</Rotulo>
           <Valor col="2 / 4">{c.ctpsNumeroSerie}</Valor>
-          <Rotulo col="4 / 6" centro={false}>Data de Emissão da CPTS e UF</Rotulo>
+          <Rotulo col="4 / 6" centro={false}>Data de Emissão da CTPS e UF</Rotulo>
           <Valor col="6 / 9" ultimo>{c.ctpsEmissaoUF}</Valor>
 
           <Rotulo col="1">Endereço</Rotulo>
@@ -132,7 +132,7 @@ export default function FichaSayddel({ empresa, rh, candidato }) {
 
           <Rotulo col="1">Cargo</Rotulo>
           <Valor col="2 / 4">{rh?.cargo}</Valor>
-          <Rotulo col="4 / 6">Sálario</Rotulo>
+          <Rotulo col="4 / 6">Salário</Rotulo>
           <Valor col="6 / 9" ultimo>{rh?.salario}</Valor>
 
           <Rotulo col="1">Horário de trabalho</Rotulo>
