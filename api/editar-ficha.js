@@ -28,7 +28,33 @@ export default async function handler(req, res) {
       return res.status(403).json({ error: 'Somente o RH autorizado pode editar fichas.' });
     }
 
-    const { id, candidato } = req.body || {};
+    const { id, candidato, admissional } = req.body || {};
+
+    // Atualiza somente as marcações da guia do exame admissional (Work Master).
+    if (id && admissional && !candidato) {
+      if (typeof admissional !== 'object' || Array.isArray(admissional)) {
+        return res.status(400).json({ error: 'Dados da guia inválidos.' });
+      }
+      const limpo = {
+        setor: String(admissional.setor || '').slice(0, 120),
+        outrosExames: String(admissional.outrosExames || '').slice(0, 300),
+        exames: Array.isArray(admissional.exames)
+          ? admissional.exames.map((e) => String(e).slice(0, 80)).slice(0, 40)
+          : [],
+      };
+      const adminGuia = createClient(URL, SERVICE_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { data: atual, error: erroBusca } = await adminGuia
+        .from('fichas').select('rh').eq('id', id).maybeSingle();
+      if (erroBusca) throw erroBusca;
+      if (!atual) return res.status(404).json({ error: 'Ficha não encontrada.' });
+      const { error: erroGuia } = await adminGuia
+        .from('fichas').update({ rh: { ...(atual.rh || {}), admissional: limpo } }).eq('id', id);
+      if (erroGuia) throw erroGuia;
+      return res.status(200).json({ ok: true });
+    }
+
     if (!id || !candidato || typeof candidato !== 'object' ||
         !String(candidato.nomeCompleto || '').trim() ||
         !String(candidato.cpf || '').trim() ||

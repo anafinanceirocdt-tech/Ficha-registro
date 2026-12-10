@@ -24,8 +24,20 @@ import {
   CheckCircle2,
   Sparkles,
   FileCheck,
-  Pencil
+  Pencil,
+  Stethoscope,
+  Lock,
+  MessageCircle,
+  Save,
+  Hourglass,
+  Inbox,
+  XCircle
 } from 'lucide-react';
+import GuiaWorkMaster, {
+  EXAMES_COMPLEMENTARES,
+  admissionalPadrao,
+  temGuiaAdmissional,
+} from './GuiaWorkMaster.jsx';
 
 // ============================================================================
 // BANCO DE DADOS DE EMPRESAS, CARGOS E SALÁRIOS (PRÉ-CONFIGURADO)
@@ -160,6 +172,25 @@ const maskPIS = (v) =>
     .replace(/(\d{5})(\d)/, '$1.$2')
     .replace(/(\d{2})(\d{1})$/, '$1-$2');
 
+// Valida os dígitos verificadores do CPF.
+const cpfValido = (valor) => {
+  const n = String(valor || '').replace(/\D/g, '');
+  if (n.length !== 11 || /^(\d)\1{10}$/.test(n)) return false;
+  const dig = (len) => {
+    let soma = 0;
+    for (let i = 0; i < len; i++) soma += Number(n[i]) * (len + 1 - i);
+    const resto = (soma * 10) % 11;
+    return resto === 10 ? 0 : resto;
+  };
+  return dig(9) === Number(n[9]) && dig(10) === Number(n[10]);
+};
+
+// Campos obrigatórios usados para a barra de progresso do candidato.
+const CAMPOS_PROGRESSO = [
+  'nomeCompleto', 'dataNascimento', 'nomeMae', 'naturalidadeUF', 'cpf', 'rg', 'cep',
+  'endereco', 'bairro', 'cidade', 'telefone', 'email',
+];
+
 const formatDateBR = (isoDate) => {
   if (!isoDate) return '';
   if (isoDate.includes('/')) return isoDate;
@@ -243,6 +274,7 @@ export default function App() {
     dataAdmissao: new Date().toISOString().split('T')[0],
     tempoContrato: EMPRESAS_DATA[0].tempoContratoPadrao,
     horarioTrabalho: HORARIOS_PRESETS[0].valor,
+    admissional: admissionalPadrao(EMPRESAS_DATA[0].id),
   });
 
   // Estado dos dados preenchidos pelo Candidato
@@ -261,6 +293,11 @@ export default function App() {
   const [salvandoEdicao, setSalvandoEdicao] = useState(false);
   const [convitesSalvos, setConvitesSalvos] = useState([]);
   const [carregandoConvites, setCarregandoConvites] = useState(false);
+  const [fichaEnviada, setFichaEnviada] = useState(false);
+  const [enviandoFicha, setEnviandoFicha] = useState(false);
+  const [fichaAbertaId, setFichaAbertaId] = useState(null);
+  const [salvandoGuia, setSalvandoGuia] = useState(false);
+  const [filtroStatusLinks, setFiltroStatusLinks] = useState('todos');
 
   const empresaAtual = useMemo(
     () => EMPRESAS_DATA.find((e) => e.id === rhConfig.empresaId) || EMPRESAS_DATA[0],
@@ -415,6 +452,13 @@ export default function App() {
           uf: prev.uf || empresa.ufPadrao,
         }));
         setConviteValido(true);
+        try {
+          const rascunho = JSON.parse(localStorage.getItem('rascunho-ficha-' + token) || 'null');
+          if (rascunho && typeof rascunho === 'object') {
+            setCandidatoData((prev) => ({ ...prev, ...rascunho }));
+            showToast('Recuperamos o que você já tinha preenchido neste aparelho.', 'info');
+          }
+        } catch { /* rascunho indisponível */ }
       } catch (error) {
         setConviteValido(false);
         showToast(error.message || 'Não foi possível validar o link. Solicite outro ao RH.', 'error');
@@ -423,6 +467,34 @@ export default function App() {
 
     carregarConvite();
   }, []);
+
+  // Rascunho automático do candidato (fica só neste aparelho até o envio).
+  useEffect(() => {
+    if (!modoCandidatoExclusivo || !conviteValido || !conviteToken || fichaEnviada) return;
+    const id = setTimeout(() => {
+      try { localStorage.setItem('rascunho-ficha-' + conviteToken, JSON.stringify(candidatoData)); } catch { /* ignore */ }
+    }, 400);
+    return () => clearTimeout(id);
+  }, [candidatoData, conviteValido, conviteToken, fichaEnviada, modoCandidatoExclusivo]);
+
+  const progressoCandidato = useMemo(() => {
+    const preenchidos = CAMPOS_PROGRESSO.filter((c) => String(candidatoData[c] || '').trim()).length
+      + (candidatoData.autorizacaoAceita ? 1 : 0);
+    return Math.round((preenchidos / (CAMPOS_PROGRESSO.length + 1)) * 100);
+  }, [candidatoData]);
+
+  const estatisticasRH = useMemo(() => {
+    const agora = Date.now();
+    const aguardando = convitesSalvos.filter((c) => !c.used_at && new Date(c.expires_at).getTime() >= agora).length;
+    const expirados = convitesSalvos.filter((c) => !c.used_at && new Date(c.expires_at).getTime() < agora).length;
+    const mes = new Date().toISOString().slice(0, 7);
+    const admissoesMes = fichasSalvas.filter((f) => String(f.rh?.dataAdmissao || '').startsWith(mes)).length;
+    return { aguardando, expirados, recebidas: fichasSalvas.length, admissoesMes };
+  }, [convitesSalvos, fichasSalvas]);
+
+  const guiaDisponivel = temGuiaAdmissional(rhConfig.empresaId) && (
+    modoCandidatoExclusivo ? fichaEnviada : Boolean(fichaAbertaId)
+  );
 
   // Quando troca a Empresa no RH, seleciona automaticamente o primeiro cargo, salário e tempo de contrato dela
   const handleEmpresaChange = (novoEmpresaId) => {
@@ -435,8 +507,54 @@ export default function App() {
       cargo: primeiroCargo ? primeiroCargo.nome : '',
       salario: primeiroCargo ? primeiroCargo.salario : '',
       tempoContrato: emp.tempoContratoPadrao,
+      admissional: admissionalPadrao(emp.id),
     }));
     setGeneratedUrl('');
+    setFichaAbertaId(null);
+  };
+
+  // Marca/desmarca exames complementares da guia Work Master (somente RH).
+  const alternarExameAdmissional = (exame) => {
+    setRhConfig((prev) => {
+      const atual = { ...admissionalPadrao(prev.empresaId), ...(prev.admissional || {}) };
+      const exames = atual.exames.includes(exame)
+        ? atual.exames.filter((e) => e !== exame)
+        : [...atual.exames, exame];
+      return { ...prev, admissional: { ...atual, exames } };
+    });
+    setGeneratedUrl('');
+  };
+
+  const atualizarAdmissional = (campo, valor) => {
+    setRhConfig((prev) => ({
+      ...prev,
+      admissional: { ...admissionalPadrao(prev.empresaId), ...(prev.admissional || {}), [campo]: valor },
+    }));
+    setGeneratedUrl('');
+  };
+
+  // Salva as marcações da guia em uma ficha já recebida.
+  const handleSalvarGuiaFicha = async () => {
+    if (!supabase || !rhUser || !fichaAbertaId) return;
+    setSalvandoGuia(true);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (!accessToken) throw new Error('Sua sessão do RH expirou. Entre novamente.');
+      const response = await fetch('/api/editar-ficha', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
+        body: JSON.stringify({ id: fichaAbertaId, admissional: rhConfig.admissional }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Não foi possível salvar a guia.');
+      setFichasSalvas((atuais) => atuais.map((f) => f.id === fichaAbertaId ? { ...f, rh: { ...f.rh, admissional: rhConfig.admissional } } : f));
+      showToast('Marcações da guia Work Master salvas.');
+    } catch (error) {
+      showToast(error.message || 'Erro ao salvar a guia.', 'error');
+    } finally {
+      setSalvandoGuia(false);
+    }
   };
 
   // Quando troca o Cargo no RH, preenche o salário correspondente automaticamente
@@ -484,6 +602,7 @@ export default function App() {
       if (!response.ok) throw new Error(result.error || 'Não foi possível gerar o convite.');
 
       setGeneratedUrl(result.url);
+      setFichaAbertaId(null);
       setCandidatoData({
         ...EMPTY_CANDIDATO,
         cidade: empresaAtual.cidadePadrao,
@@ -593,6 +712,7 @@ export default function App() {
     setRhConfig({ ...rhConfig, ...(ficha.rh || {}) });
     setCandidatoData({ ...EMPTY_CANDIDATO, ...(ficha.candidato || {}), dependentes: Array.isArray(ficha.candidato?.dependentes) ? ficha.candidato.dependentes : [] });
     setEditingFichaId(ficha.id);
+    setFichaAbertaId(ficha.id);
     setActiveTab('candidato');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -608,6 +728,10 @@ export default function App() {
       showToast('Preencha pelo menos seu Nome Completo e CPF para gerar a ficha.', 'error');
       return;
     }
+    if (!cpfValido(candidatoData.cpf)) {
+      showToast('O CPF informado não é válido. Confira os números.', 'error');
+      return;
+    }
     if (!candidatoData.autorizacaoAceita) {
       showToast('Por favor, marque a caixa de autorização de uso dos dados no final do formulário.', 'error');
       return;
@@ -617,6 +741,7 @@ export default function App() {
       return;
     }
 
+    setEnviandoFicha(true);
     try {
       const response = await fetch('/api/enviar-ficha', {
         method: 'POST',
@@ -630,22 +755,31 @@ export default function App() {
       if (!response.ok) throw new Error(result.error || 'A ficha não foi enviada. Avise o RH.');
 
       setConviteValido(false);
+      setFichaEnviada(true);
+      try { localStorage.removeItem('rascunho-ficha-' + conviteToken); } catch { /* ignore */ }
     } catch (error) {
       console.error('Erro ao enviar ficha:', error);
       showToast(error.message || 'A ficha não foi enviada. Tente novamente ou avise o RH.', 'error');
       return;
+    } finally {
+      setEnviandoFicha(false);
     }
 
     setActiveTab('ficha');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    showToast('Ficha enviada ao RH com sucesso! Agora você pode salvar/imprimir seu comprovante.');
+    showToast(
+      temGuiaAdmissional(rhConfig.empresaId)
+        ? 'Ficha enviada! Sua guia do exame admissional (Work Master) foi liberada.'
+        : 'Ficha enviada ao RH com sucesso! Agora você pode salvar/imprimir seu comprovante.'
+    );
   };
 
   // Abre uma ficha salva do histórico para visualização/impressão
-  const handleVisualizarFichaHistorico = (ficha) => {
-    setRhConfig(ficha.rh);
-    setCandidatoData(ficha.candidato);
-    setActiveTab('ficha');
+  const handleVisualizarFichaHistorico = (ficha, aba = 'ficha') => {
+    setRhConfig({ ...ficha.rh, admissional: { ...admissionalPadrao(ficha.rh?.empresaId), ...(ficha.rh?.admissional || {}) } });
+    setCandidatoData({ ...EMPTY_CANDIDATO, ...ficha.candidato });
+    setFichaAbertaId(ficha.id);
+    setActiveTab(aba);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -675,8 +809,8 @@ export default function App() {
 
   if (!modoCandidatoExclusivo && !rhUser) {
     return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center px-4 py-10">
-        <div className="w-full max-w-md bg-white rounded-2xl shadow-lg border border-slate-200 p-8">
+      <div className="min-h-screen flex items-center justify-center px-4 py-10 animate-fade-in">
+        <div className="w-full max-w-md bg-white rounded-3xl shadow-xl shadow-slate-900/5 border border-slate-200 p-8">
           <div className="flex items-center gap-3 mb-6">
             <div className="w-12 h-12 rounded-xl bg-emerald-100 flex items-center justify-center text-emerald-700">
               <ShieldCheck className="w-7 h-7" />
@@ -716,7 +850,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-800 font-sans">
+    <div className="min-h-screen text-slate-800 font-sans">
       {/* Estilos específicos para impressão limpa em folha A4 */}
       <style>{`
         @media print {
@@ -765,7 +899,7 @@ export default function App() {
       )}
 
       {/* CABEÇALHO SUPERIOR E NAVEGAÇÃO (OCULTO NA IMPRESSÃO) */}
-      <header className="no-print bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white shadow-lg border-b border-slate-800 sticky top-0 z-40">
+      <header className="no-print bg-slate-950/95 backdrop-blur text-white shadow-lg shadow-slate-900/10 border-b border-white/10 sticky top-0 z-40">
         <div className="max-w-6xl mx-auto px-4 py-3.5 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           {/* Marca */}
           <div className="flex items-center gap-3">
@@ -830,6 +964,25 @@ export default function App() {
               <span>{modoCandidatoExclusivo ? 'Visualizar Ficha' : '3. Ficha Sayddel (PDF)'}</span>
             </button>
 
+            {temGuiaAdmissional(rhConfig.empresaId) && (modoCandidatoExclusivo || guiaDisponivel) && (
+              <button
+                type="button"
+                disabled={!guiaDisponivel}
+                onClick={() => guiaDisponivel && setActiveTab('guia')}
+                title={guiaDisponivel ? '' : 'Liberada após o envio da ficha registro'}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+                  activeTab === 'guia'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : guiaDisponivel
+                      ? 'text-slate-300 hover:text-white hover:bg-slate-700/60'
+                      : 'text-slate-500 cursor-not-allowed'
+                }`}
+              >
+                {guiaDisponivel ? <Stethoscope className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+                <span>{modoCandidatoExclusivo ? 'Guia Exame Admissional' : '4. Guia Work Master'}</span>
+              </button>
+            )}
+
 
           </nav>
           {rhUser && !modoCandidatoExclusivo && (
@@ -844,7 +997,27 @@ export default function App() {
             ABA 1: PAINEL DO RH (CONFIGURAÇÃO DA VAGA + HISTÓRICO)
         ==================================================================== */}
         {activeTab === 'rh' && (
-          <div className="space-y-6">
+          <div className="space-y-6 animate-fade-in">
+            {/* Resumo rápido do RH */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              {[
+                { rotulo: 'Aguardando preenchimento', valor: estatisticasRH.aguardando, Icone: Hourglass, cor: 'text-amber-600 bg-amber-50 border-amber-200' },
+                { rotulo: 'Fichas recebidas', valor: estatisticasRH.recebidas, Icone: Inbox, cor: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
+                { rotulo: 'Admissões neste mês', valor: estatisticasRH.admissoesMes, Icone: Calendar, cor: 'text-blue-800 bg-blue-50 border-blue-200' },
+                { rotulo: 'Links expirados', valor: estatisticasRH.expirados, Icone: XCircle, cor: 'text-rose-600 bg-rose-50 border-rose-200' },
+              ].map(({ rotulo, valor, Icone, cor }) => (
+                <div key={rotulo} className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex items-center gap-3">
+                  <div className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${cor}`}>
+                    <Icone className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="text-2xl font-extrabold text-slate-900 leading-none">{valor}</p>
+                    <p className="text-[11px] font-medium text-slate-500 mt-1">{rotulo}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
             {/* Card Principal de Configuração */}
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
               <div className="bg-slate-50 border-b border-slate-200 px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -1064,6 +1237,63 @@ export default function App() {
                   </p>
                 </div>
 
+                {/* Exame admissional Work Master (somente empresas de Lages) */}
+                {temGuiaAdmissional(rhConfig.empresaId) && (
+                  <div className="bg-teal-50/50 p-4 rounded-xl border border-teal-200 space-y-3">
+                    <div>
+                      <label className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                        <Stethoscope className="w-4 h-4 text-teal-700" />
+                        7. Guia do Exame Admissional — Work Master
+                      </label>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        A guia é liberada automaticamente para o candidato assim que ele enviar a ficha registro. Marque os exames complementares, se houver.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <span className="block text-[11px] font-bold text-slate-600 mb-1">Setor</span>
+                        <input
+                          type="text"
+                          value={rhConfig.admissional?.setor || ''}
+                          onChange={(e) => atualizarAdmissional('setor', e.target.value)}
+                          placeholder="Ex: Recepção, Comercial"
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                        />
+                      </div>
+                      <div>
+                        <span className="block text-[11px] font-bold text-slate-600 mb-1">Outros exames (texto livre)</span>
+                        <input
+                          type="text"
+                          value={rhConfig.admissional?.outrosExames || ''}
+                          onChange={(e) => atualizarAdmissional('outrosExames', e.target.value)}
+                          placeholder="Opcional"
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {EXAMES_COMPLEMENTARES.flat().filter((ex) => ex !== 'Outros').map((exame) => {
+                        const marcado = (rhConfig.admissional?.exames || []).includes(exame);
+                        return (
+                          <button
+                            key={exame}
+                            type="button"
+                            onClick={() => alternarExameAdmissional(exame)}
+                            className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition-colors ${
+                              marcado
+                                ? 'bg-teal-700 text-white border-teal-700'
+                                : 'bg-white text-slate-600 border-slate-300 hover:bg-teal-50'
+                            }`}
+                          >
+                            {marcado && <Check className="w-3 h-3 inline mr-1 -mt-0.5" />}
+                            {exame}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Botões de Ação do RH */}
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2 border-t border-slate-100">
                   <button
@@ -1083,6 +1313,8 @@ export default function App() {
                         cidade: prev.cidade || empresaAtual.cidadePadrao,
                         uf: prev.uf || empresaAtual.ufPadrao,
                       }));
+                      setFichaAbertaId(null);
+                      setEditingFichaId(null);
                       setActiveTab('candidato');
                     }}
                     className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm transition-all cursor-pointer"
@@ -1155,13 +1387,25 @@ export default function App() {
                     Os convites ficam salvos aqui mesmo que você feche o navegador. Copie novamente o link quando precisar.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={carregarHistoricoConvites}
-                  className="px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  Atualizar histórico
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={filtroStatusLinks}
+                    onChange={(e) => setFiltroStatusLinks(e.target.value)}
+                    className="px-2.5 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 bg-white"
+                  >
+                    <option value="todos">Todos os status</option>
+                    <option value="aguardando">Aguardando preenchimento</option>
+                    <option value="recebida">Ficha recebida</option>
+                    <option value="expirado">Link expirado</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={carregarHistoricoConvites}
+                    className="px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Atualizar histórico
+                  </button>
+                </div>
               </div>
               {carregandoConvites ? (
                 <div className="p-6 text-center text-sm text-slate-500">Carregando links enviados...</div>
@@ -1171,7 +1415,13 @@ export default function App() {
                 </div>
               ) : (
                 <div className="divide-y divide-slate-100">
-                  {convitesSalvos.map((convite) => {
+                  {convitesSalvos.filter((convite) => {
+                    if (filtroStatusLinks === 'todos') return true;
+                    const exp = new Date(convite.expires_at).getTime() < Date.now();
+                    if (filtroStatusLinks === 'recebida') return Boolean(convite.used_at);
+                    if (filtroStatusLinks === 'expirado') return !convite.used_at && exp;
+                    return !convite.used_at && !exp;
+                  }).map((convite) => {
                     const expirado = new Date(convite.expires_at).getTime() < Date.now();
                     const recebido = Boolean(convite.used_at);
                     const status = recebido
@@ -1222,6 +1472,14 @@ export default function App() {
                             >
                               <ExternalLink className="w-3.5 h-3.5" /> Abrir
                             </button>
+                            <a
+                              href={`https://wa.me/?text=${encodeURIComponent(`Olá! Segue o link para preenchimento da sua Ficha de Admissão (${convite.empresa?.nomeCurto || ''} - ${convite.rh?.cargo || ''}): ${urlConvite}`)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-green-600 hover:bg-green-700 text-white text-xs font-semibold"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                            </a>
                           </div>
                         ) : null}
                       </div>
@@ -1289,7 +1547,7 @@ export default function App() {
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => handleVisualizarFichaHistorico(ficha)}
@@ -1298,6 +1556,16 @@ export default function App() {
                           <Eye className="w-3.5 h-3.5" />
                           Abrir Ficha / PDF
                         </button>
+                        {temGuiaAdmissional(ficha.rh?.empresaId) && (
+                          <button
+                            type="button"
+                            onClick={() => handleVisualizarFichaHistorico(ficha, 'guia')}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-xs font-semibold transition-colors"
+                          >
+                            <Stethoscope className="w-3.5 h-3.5" />
+                            Guia Work Master
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleEditarFichaHistorico(ficha)}
@@ -1328,7 +1596,7 @@ export default function App() {
             ABA 2: FORMULÁRIO DO CANDIDATO (PREENCHIMENTO PESSOAL)
         ==================================================================== */}
         {activeTab === 'candidato' && (
-          <form onSubmit={handleConcluirCandidato} className="space-y-6">
+          <form onSubmit={handleConcluirCandidato} className="space-y-6 animate-fade-in">
             {/* Banner de Resumo Travado da Vaga (Definido pelo RH) */}
             <div className="bg-gradient-to-r from-blue-950 to-slate-900 text-white rounded-2xl p-5 sm:p-6 shadow-md border border-blue-900">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 mb-4 border-b border-white/15">
@@ -1379,6 +1647,28 @@ export default function App() {
                 <span className="text-white">{rhConfig.horarioTrabalho}</span>
               </div>
             </div>
+
+            {/* Progresso do preenchimento */}
+            {!editingFichaId && (
+              <div className="no-print sticky top-[76px] md:top-[72px] z-30 bg-white/95 backdrop-blur rounded-2xl border border-slate-200 shadow-sm px-5 py-3">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-600 mb-1.5">
+                  <span>Progresso do preenchimento</span>
+                  <span className={progressoCandidato === 100 ? 'text-emerald-700' : ''}>{progressoCandidato}%</span>
+                </div>
+                <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-500"
+                    style={{ width: progressoCandidato + '%' }}
+                  />
+                </div>
+                {modoCandidatoExclusivo && (
+                  <p className="text-[11px] text-slate-500 mt-1.5">
+                    Suas respostas ficam salvas neste aparelho enquanto você preenche.
+                    {temGuiaAdmissional(rhConfig.empresaId) && ' Ao enviar, a guia do exame admissional (Work Master) será liberada.'}
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* SEÇÃO A: DADOS PESSOAIS E FILIAÇÃO */}
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-5">
@@ -1580,8 +1870,16 @@ export default function App() {
                       setCandidatoData((prev) => ({ ...prev, cpf: maskCPF(e.target.value) }))
                     }
                     placeholder="000.000.000-00"
-                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono focus:border-emerald-600 focus:outline-none"
+                    inputMode="numeric"
+                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm font-mono focus:outline-none ${
+                      candidatoData.cpf.replace(/\D/g, '').length === 11 && !cpfValido(candidatoData.cpf)
+                        ? 'border-rose-400 bg-rose-50 focus:border-rose-500'
+                        : 'border-slate-300 focus:border-emerald-600'
+                    }`}
                   />
+                  {candidatoData.cpf.replace(/\D/g, '').length === 11 && !cpfValido(candidatoData.cpf) && (
+                    <p className="text-[11px] text-rose-600 mt-1">CPF inválido — confira os números.</p>
+                  )}
                 </div>
 
                 <div>
@@ -1909,11 +2207,11 @@ export default function App() {
                 )}
                 <button
                   type="submit"
-                  disabled={salvandoEdicao}
+                  disabled={salvandoEdicao || enviandoFicha}
                   className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-sm shadow-lg shadow-emerald-600/20 transition-all cursor-pointer"
                 >
                   <FileCheck className="w-5 h-5" />
-                  {editingFichaId ? (salvandoEdicao ? 'Salvando alterações...' : 'Salvar correções da ficha') : 'Concluir e Gerar Ficha de Registro'}
+                  {editingFichaId ? (salvandoEdicao ? 'Salvando alterações...' : 'Salvar correções da ficha') : (enviandoFicha ? 'Enviando ficha...' : 'Concluir e Gerar Ficha de Registro')}
                 </button>
               </div>
             </div>
@@ -1925,6 +2223,32 @@ export default function App() {
         ==================================================================== */}
         {activeTab === 'ficha' && (
           <div className="space-y-5">
+            {modoCandidatoExclusivo && fichaEnviada && (
+              <div className="no-print rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 to-teal-50 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-11 h-11 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <p className="font-bold text-emerald-900">Ficha enviada ao RH com sucesso!</p>
+                    <p className="text-xs text-emerald-800 mt-0.5">
+                      {temGuiaAdmissional(rhConfig.empresaId)
+                        ? 'Sua guia para o exame admissional na Work Master já está liberada. Imprima ou salve em PDF e leve no dia do exame.'
+                        : 'Você pode salvar ou imprimir este comprovante abaixo.'}
+                    </p>
+                  </div>
+                </div>
+                {temGuiaAdmissional(rhConfig.empresaId) && (
+                  <button
+                    type="button"
+                    onClick={() => { setActiveTab('guia'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-bold shrink-0"
+                  >
+                    <Stethoscope className="w-4 h-4" /> Abrir guia do exame
+                  </button>
+                )}
+              </div>
+            )}
             {/* Barra de Ferramentas de Impressão / PDF (Oculta na impressão) */}
             <div className="no-print bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
@@ -2270,6 +2594,54 @@ export default function App() {
                 </div>
               </div>
             </div>
+          </div>
+        )}
+        {/* ====================================================================
+            ABA 4: GUIA DE ENCAMINHAMENTO — EXAME ADMISSIONAL WORK MASTER
+        ==================================================================== */}
+        {activeTab === 'guia' && guiaDisponivel && (
+          <div className="space-y-5">
+            <div className="no-print bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Stethoscope className="w-5 h-5 text-teal-700" />
+                  Guia do Exame Admissional — Work Master
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {modoCandidatoExclusivo
+                    ? 'Salve em PDF ou imprima e apresente na Work Master no dia do exame, junto com um documento com foto.'
+                    : 'Confira os exames marcados, salve se alterar algo e imprima ou envie ao colaborador.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {!modoCandidatoExclusivo && fichaAbertaId && (
+                  <button
+                    type="button"
+                    onClick={handleSalvarGuiaFicha}
+                    disabled={salvandoGuia}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold disabled:opacity-60"
+                  >
+                    <Save className="w-4 h-4" />
+                    {salvandoGuia ? 'Salvando...' : 'Salvar marcações'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-bold shadow-md"
+                >
+                  <Printer className="w-4 h-4" />
+                  Salvar em PDF / Imprimir Guia
+                </button>
+              </div>
+            </div>
+            <GuiaWorkMaster
+              empresaId={rhConfig.empresaId}
+              empresaCnpj={empresaAtual.cnpj}
+              rh={rhConfig}
+              candidato={candidatoData}
+              onToggleExame={modoCandidatoExclusivo ? undefined : alternarExameAdmissional}
+            />
           </div>
         )}
       </main>
